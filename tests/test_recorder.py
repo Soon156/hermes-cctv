@@ -46,7 +46,8 @@ def test_video_lasts_as_long_as_real_time(tmp_path: Path) -> None:
     _feed(rec, 6)
     clip = rec.cut(began + 1, began + 4, tmp_path / "live.mp4")  # while still recording
     rec.stop()
-    assert clip and 3 <= _duration(clip) <= 7
+    assert clip, rec.last_error
+    assert 3 <= _duration(clip) <= 7
     assert sum(_duration(s.path) for s in rec.segments()) == pytest.approx(6, abs=1.2)
     assert rec.dropped == 0
 
@@ -67,7 +68,8 @@ def test_a_silent_microphone_never_stops_video(tmp_path: Path) -> None:
     rec.stop()
     os.close(keep_open)
     assert worst < 1.0 and time.monotonic() - began < 4
-    assert rec.audio is None and len(problems) == 1 and "microphone" in problems[0]
+    assert len(problems) == 1, rec.last_error
+    assert rec.audio is None and "microphone" in problems[0]
     assert sum(_duration(s.path) for s in rec.segments() if s.path.stat().st_size) > 3
 
 
@@ -75,9 +77,10 @@ def test_a_silent_microphone_never_stops_video(tmp_path: Path) -> None:
 def test_recovers_when_ffmpeg_dies(tmp_path: Path) -> None:
     rec = SegmentRecorder(tmp_path / "seg", W, H)
     _feed(rec, 1)
+    assert rec.running, rec.last_error
     rec._process.kill()
     _feed(rec, 1.5)
-    assert rec.running
+    assert rec.running, rec.last_error
     rec.stop()
 
 

@@ -8,6 +8,7 @@ microphone waiting for permission can hold up the camera loop.
 from __future__ import annotations
 
 import calendar
+import collections
 import os
 import queue
 import shutil
@@ -19,7 +20,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import IO, Callable
 
 import numpy as np
 
@@ -85,8 +86,20 @@ class SegmentRecorder:
         self._next_frame = 0.0
         self._failures = 0
         self.dropped = 0
+        self._messages: collections.deque[str] = collections.deque(maxlen=4)
 
     # ── State ───────────────────────────────────────────
+
+    @property
+    def last_error(self) -> str:
+        """What ffmpeg last complained about, to find out why it stopped."""
+        return " | ".join(self._messages)
+
+    def _listen(self, stream: IO[bytes]) -> None:
+        with stream:
+            for line in stream:
+                if text := line.decode("utf-8", "replace").strip():
+                    self._messages.append(text[:300])
 
     @property
     def running(self) -> bool:
@@ -128,11 +141,13 @@ class SegmentRecorder:
         try:
             self._process = subprocess.Popen(
                 self._command(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, env={**os.environ, "TZ": "UTC"})
+                stderr=subprocess.PIPE, env={**os.environ, "TZ": "UTC"})
         except OSError as e:
             self._retry_at = now + self.RETRY_SECONDS
             self._on_problem(f"Not recording: ffmpeg could not start ({e}).")
             return
+        threading.Thread(target=self._listen, args=(self._process.stderr,), name="ffmpeg-log",
+                         daemon=True).start()
         self._started_at = now
         self._write_began = None
         self._queue = queue.Queue(maxsize=self._queue.maxsize)
@@ -182,6 +197,8 @@ class SegmentRecorder:
                 self._failures = 0
             return
         self._abandon()
+        print(f"Warning: ffmpeg {'got stuck' if stalled else 'stopped'}: {self.last_error or 'no message'}",
+              file=sys.stderr, flush=True)
         if self.audio:
             # Sound is the usual culprit, and video matters more.
             self.audio = None
@@ -189,7 +206,7 @@ class SegmentRecorder:
             self._on_problem("The microphone is not working, so CCTV carries on without sound.")
             return
         self._failures += 1
-        if self._failures == 1 and self._encoder:
+        if self._failures == 1:     # start again at once, so hardly any footage is lost
             self._encoder = None
             self._retry_at = now
             return

@@ -1,6 +1,7 @@
 """Tests for the private live view, on this computer only."""
 from __future__ import annotations
 
+import sys
 import time
 import threading
 import urllib.error
@@ -25,7 +26,8 @@ def _free_port() -> int:
 def test_only_the_secret_link_works_and_stopping_ends_it(tmp_path: Path) -> None:
     state, view = LiveState(tmp_path / "live.json"), LiveView()
     link = state.start(60, "127.0.0.1", _free_port())
-    assert (tmp_path / "live.json").stat().st_mode & 0o077 == 0
+    if sys.platform != "win32":     # there, the user folder itself is private
+        assert (tmp_path / "live.json").stat().st_mode & 0o077 == 0
     view.sync(state.get())
     assert b"stream.mjpg" in urllib.request.urlopen(link, timeout=3).read()
     root = link.rsplit("/", 2)[0]
