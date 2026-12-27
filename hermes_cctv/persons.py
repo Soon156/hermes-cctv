@@ -65,8 +65,13 @@ class PersonDetector:
         mean, std = (103.53, 116.28, 123.675), (57.375, 57.12, 58.395)
         self._net.setInput(cv2.dnn.blobFromImage(((canvas - mean) / std).astype(np.float32)))
         outputs = self._net.forward(self._net.getUnconnectedOutLayersNames())
+        # OpenCV 4 and 5 return these in a different order, so go by shape: 80 class
+        # scores or 32 box values per cell, and the finest grid has the most cells.
+        outputs = sorted(outputs, key=lambda o: -o.shape[-2])
+        class_scores = [o for o in outputs if o.shape[-1] == 80]
+        spreads = [o for o in outputs if o.shape[-1] == 32]
         corners, scores = [], []
-        for (stride, cells), classes, spread in zip(self._cells, outputs[::2], outputs[1::2]):
+        for (stride, cells), classes, spread in zip(self._cells, class_scores, spreads):
             centre = cells * stride + 0.5 * (stride - 1)
             # Each side is a distribution over 0..7 strides from the centre.
             weights = np.exp(spread.reshape(-1, 8))

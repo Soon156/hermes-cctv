@@ -2,7 +2,20 @@
 
 Cross-platform CCTV daemon with [Hermes Agent](https://github.com/NousResearch/hermes-agent) gateway integration. Turns a webcam into a security camera you run from Telegram, Discord or any Hermes platform: continuous recording, person detection, instant photo alerts, silent hours, live view and on-device face recognition.
 
-**macOS · Linux · Windows** — everything runs on your computer. Alerts go through your chat service, and pictures go to an AI server only if you choose `detect ai`.
+Everything runs on your computer. Alerts go through your chat service, and pictures go to an AI server only if you choose `detect ai`.
+
+| System | State |
+|---|---|
+| macOS | Used daily and tested with a real camera |
+| Linux | Supported, but not yet tried with a real camera |
+| Windows | Experimental; needs Git Bash, and the `/cctv` service commands may not work |
+
+You need [Hermes Agent](https://github.com/NousResearch/hermes-agent) for alerts and chat
+commands. Without it, CCTV still records. This is a community project, not made by Nous Research.
+
+> **Before you point a camera at people:** tell those who live or work there. Recording,
+> sound and face recognition are restricted in many places. This is a hobby project, not a
+> certified alarm: don't rely on it as your only protection.
 
 ## How it works
 
@@ -42,7 +55,7 @@ sudo dnf install ffmpeg-free
 Then run the wizard:
 
 ```bash
-git clone https://github.com/your-username/hermes-cctv.git
+git clone https://github.com/Soon156/hermes-cctv.git
 cd hermes-cctv
 bash setup.sh
 ```
@@ -61,7 +74,7 @@ Re-running `setup.sh` reads your existing `config.yaml`, shows it, pre-fills eac
 prompt with the current value (with a suggested range as a hint), and — if a
 background service is already registered — asks whether to re-register it.
 
-After setup, start it via the lifecycle CLI:
+If you said no to auto-start, start it yourself:
 ```bash
 ./hermes-cctv start
 ```
@@ -69,11 +82,12 @@ After setup, start it via the lifecycle CLI:
 ### Manual install (skip wizard)
 
 ```bash
-git clone https://github.com/your-username/hermes-cctv.git
+git clone https://github.com/Soon156/hermes-cctv.git
 cd hermes-cctv
 python3 -m venv venv
 source venv/bin/activate      # Windows: venv\Scripts\activate
 pip install -e ".[dev]"
+cp config.example.yaml config.yaml
 ```
 
 ### Hermes Gateway (remote control)
@@ -91,12 +105,12 @@ One cross-platform command manages the background service (launchd / systemd / W
 
 | Command | What it does |
 |---------|--------------|
-| `hermes-cctv install` | Install / re-register the background service (auto-start on login). Idempotent. |
-| `hermes-cctv start` | Start the daemon now. If no service is registered, runs **for this boot only**. |
-| `hermes-cctv pause` | Stop the daemon now, but keep auto-start → **resumes on next boot**. |
-| `hermes-cctv stop` | Stop the daemon now **and** remove auto-start → won't resume on boot. |
-| `hermes-cctv restart` | Bounce the daemon (keeps auto-start). |
-| `hermes-cctv status` | Report whether it's running / installed / stopped. |
+| `./hermes-cctv install` | Install / re-register the background service (auto-start on login). Idempotent. |
+| `./hermes-cctv start` | Start the daemon now. If no service is registered, runs **for this boot only**. |
+| `./hermes-cctv pause` | Stop the daemon now, but keep auto-start → **resumes on next boot**. |
+| `./hermes-cctv stop` | Stop the daemon now **and** remove auto-start → won't resume on boot. |
+| `./hermes-cctv restart` | Bounce the daemon (keeps auto-start). |
+| `./hermes-cctv status` | Report whether it's running / installed / stopped. |
 
 `remove`, `revoke`, and `uninstall` are aliases for `stop`.
 
@@ -135,7 +149,8 @@ From Telegram / Discord / any Hermes platform — these mirror the CLI:
 
 ## Configuration Reference
 
-Any key omitted from `config.yaml` falls back to the default below.
+Your settings are in `config.yaml`, which git ignores, so updates never touch it.
+Any key left out falls back to the default below; `config.example.yaml` is the starting point.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -268,9 +283,26 @@ noise and lighting flicker. Raising `min_area` ignores small movements, and rais
 
 ### Snapshots
 
-`/cctv snap` warms up the camera (so auto-exposure/gain settle), captures several
-frames and takes their median to cancel temporal noise, applies a light denoise pass,
-and saves a JPEG — producing a cleaner still than a single cold-grabbed frame.
+`/cctv snap` sends the current picture. If CCTV is stopped, it opens the camera briefly and
+combines a few frames into a cleaner still.
+
+### Which chat apps
+
+Alerts go to the chat Hermes calls home, or to `alerts.send_to`, such as `discord:#home`.
+Hermes delivers photos and clips to Telegram, Discord, WhatsApp, Signal, Matrix, WeChat and
+Lark/Feishu. Slack, Teams, LINE, WeCom and email get the text only. Only Telegram has been
+tried with this project.
+
+## Uninstall
+
+```bash
+./hermes-cctv stop
+hermes cron list             # then: hermes cron remove <id of "CCTV Motion Alerts">
+rm -r ~/.hermes/plugins/hermes-cctv ~/.hermes/skills/hermes-cctv ~/.hermes/scripts/cctv-notify.py
+```
+
+Your footage stays in `~/hermes-cctv`, and settings, events and face data in
+`~/.hermes/cctv`. Delete those folders too if you want them gone.
 
 ## Development
 
@@ -288,3 +320,6 @@ pytest --cov=hermes_cctv --cov-report=term
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+The optional models are not part of this repository. They are downloaded from
+[OpenCV Zoo](https://github.com/opencv/opencv_zoo), each under its own licence there.

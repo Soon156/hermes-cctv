@@ -97,6 +97,12 @@ def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         signal.signal(s, handler)
 
 
+@pytest.fixture
+def no_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Person detection without the optional download."""
+    monkeypatch.setattr(cctv, "PersonDetector", lambda *a: None)
+
+
 def _events(tmp_path: Path) -> list[dict]:
     path = tmp_path / "events.jsonl"
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
@@ -136,7 +142,7 @@ def test_alert_send_choice(make, send: str, suffixes: list[str]) -> None:
     assert [Path(m).suffix for _, m in d.sent] == suffixes
 
 
-def test_person_choice_ignores_other_movement(make, tmp_path: Path) -> None:
+def test_person_choice_ignores_other_movement(make, no_model, tmp_path: Path) -> None:
     d = make("alerts: {on: person}\ndetect: {mode: person}\n", "mode: person")
     d.presence = FakeWorker(Presence())
     _move(d)
@@ -145,7 +151,7 @@ def test_person_choice_ignores_other_movement(make, tmp_path: Path) -> None:
     assert d.sent == [] and d.recorder.cuts == []
 
 
-def test_person_alert_uses_the_right_picture_and_description(make) -> None:
+def test_person_alert_uses_the_right_picture_and_description(make, no_model) -> None:
     d = make("alerts: {on: person, send: photo}\ndetect: {mode: person}\n", "mode: person")
     d.presence = FakeWorker(Presence(2, 2, time.monotonic(), FRAME, "A courier"))
     _move(d)

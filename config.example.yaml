@@ -1,3 +1,4 @@
+# Starting settings. setup.sh copies this file to config.yaml, which is yours: git ignores it.
 camera:
   device_id: 0
   width: 1280
@@ -17,7 +18,7 @@ recording:
   # output_dir: ~/hermes-cctv/clips          # saved clips
   # snapshot_dir: ~/hermes-cctv/snapshots    # alert photos
   # history_dir: ~/hermes-cctv/history       # continuous footage
-  mode: always             # always | motion | person
+  mode: motion             # always | motion | person
   history_gb: 20           # continuous footage; the oldest is overwritten
   keep_days: 30            # saved clips and photos
   max_storage_mb: 2000     # saved clips and photos, oldest deleted first
@@ -33,7 +34,7 @@ recording:
 
 # motion = any movement   person = model on this computer   ai = your AI server
 detect:
-  mode: person
+  mode: motion
   person_model: yolox      # yolox (36 MB) | nanodet (4 MB, lighter)
   confidence: 0.4
 
@@ -70,7 +71,7 @@ faces:
   min_face_size: 60      # pixels; smaller faces are ignored
 
 alerts:
-  on: person               # motion | person | stranger | none
+  on: motion               # motion | person | stranger | none
   send: both               # photo | clip | both
   cooldown_seconds: 300    # quiet time after an alert (strangers: at most 60)
   clip_seconds: 15

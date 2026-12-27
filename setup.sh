@@ -424,19 +424,19 @@ manage() { "$PROJECT_DIR/venv/bin/python3" -m hermes_cctv.manage --config "$CONF
 # offer_model NAME SIZE QUESTION — succeeds when the model is installed.
 offer_model() {
     manage models | grep -q "^$1: installed" && return 0
-    confirm "$3 ($2, from OpenCV on GitHub) [Y/n]" || return 1
+    confirm "$3 ($2, from OpenCV on GitHub) $4" || return 1
     manage download "$1" || { warn "Download failed. Retry later: /cctv download $1"; return 1; }
 }
 
 install_models() {
     printf "${BOLD}Optional downloads${NC} ${DIM}(everything runs on this computer)${NC}\n"
-    if [ "$PRESET" = balanced ] && ! offer_model yolox "36 MB" "Download the person detection model?"; then
+    if [ "$PRESET" = balanced ] && ! offer_model yolox "36 MB" "Download the person detection model?" "[Y/n]"; then
         info "Using the Basic choice instead."
         PRESET=basic
     fi
     [ -z "$PRESET" ] || manage preset "$PRESET" || warn "Preset not applied"
-    offer_model faces "39 MB" "Download face recognition, to tell family from strangers?" \
-        || info "Skipped — everything else works without it."
+    offer_model faces "39 MB" "Download face recognition, to tell family from strangers?" "[y/N]" \
+        || info "Skipped — everything else works without it. Later: /cctv download faces"
     echo ""
 }
 
@@ -487,7 +487,10 @@ main() {
         hermes_only
     fi
 
-    [ -d "$PROJECT_DIR/venv" ] || FIRST_RUN=true   # config.yaml comes with the project
+    if [ ! -f "$CONFIG_FILE" ]; then
+        FIRST_RUN=true
+        cp "$PROJECT_DIR/config.example.yaml" "$CONFIG_FILE"
+    fi
     banner
     show_current_config
     check_prereqs

@@ -264,7 +264,7 @@ def _cctv_update() -> str:
             ["bash", str(ctl_script), "update"],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=300,   # may install new dependencies
         )
         if result.returncode == 0:
             return f"CCTV updated and restarted.\n```\n{result.stdout.strip()[-500:]}\n```"

@@ -145,14 +145,16 @@ class LiveView:
                 elif not view._viewers.acquire(blocking=False):
                     self.send_error(503, "Too many viewers")
                 else:
-                    view._watching += 1
+                    with view._new:
+                        view._watching += 1
                     try:
                         self._head("multipart/x-mixed-replace; boundary=frame")
                         self._stream(self.server)
                     except OSError:
                         pass  # the viewer left
                     finally:
-                        view._watching -= 1
+                        with view._new:
+                            view._watching -= 1
                         view._viewers.release()
 
             def _head(self, kind: str) -> None:
