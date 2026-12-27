@@ -11,6 +11,7 @@ import calendar
 import collections
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,16 @@ def hardware_encoder(ffmpeg: str) -> str | None:
     return "h264_videotoolbox" if "h264_videotoolbox" in out else None
 
 
+def takes_input_queue(ffmpeg: str) -> bool:
+    """ffmpeg 9 no longer accepts a queue size for inputs and refuses to start with one."""
+    try:
+        out = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    version = re.match(r"ffmpeg version n?(\d+)\.", out)
+    return bool(version) and int(version[1]) < 9
+
+
 def audio_input(device: str) -> list[str]:
     """ffmpeg arguments that capture sound on this system."""
     if sys.platform == "darwin":
@@ -77,6 +88,7 @@ class SegmentRecorder:
         self._on_problem = on_problem
         self._ffmpeg = ffmpeg or find_ffmpeg()
         self._encoder = hardware_encoder(self._ffmpeg) if self._ffmpeg else None
+        self._input_queue = bool(self._ffmpeg) and takes_input_queue(self._ffmpeg)
         self._process: subprocess.Popen | None = None
         self._writer: threading.Thread | None = None
         self._queue: queue.Queue = queue.Queue(maxsize=max(4, fps * 2))
@@ -105,17 +117,20 @@ class SegmentRecorder:
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None
 
+    def _queue_size(self, packets: int) -> list[str]:
+        return ["-thread_queue_size", str(packets)] if self._input_queue else []
+
     def _command(self) -> list[str]:
         command = [
             self._ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
             # Real arrival times: cameras slow down in the dark, video must not speed up.
-            "-use_wallclock_as_timestamps", "1", "-thread_queue_size", "64",
+            "-use_wallclock_as_timestamps", "1", *self._queue_size(64),
             "-f", "rawvideo", "-pixel_format", "bgr24",
             "-video_size", f"{self.width}x{self.height}", "-framerate", str(self.fps),
             "-i", "pipe:0",
         ]
         if self.audio:
-            command += ["-thread_queue_size", "512", *self.audio]
+            command += [*self._queue_size(512), *self.audio]
         command += ["-map", "0:v"]
         if self.audio:
             command += ["-map", "1:a", "-c:a", "aac", "-b:a", "64k", "-ar", "44100"]

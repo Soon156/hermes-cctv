@@ -84,6 +84,16 @@ def test_recovers_when_ffmpeg_dies(tmp_path: Path) -> None:
     rec.stop()
 
 
+@pytest.mark.parametrize("line, expected", [
+    ("ffmpeg version 8.1.2 Copyright", True), ("ffmpeg version n7.1 Copyright", True),
+    ("ffmpeg version 6.1.1-3ubuntu5 Copyright", True), ("ffmpeg version 9.1 Copyright", False),
+    ("ffmpeg version N-119584-g06cee0c681 Copyright", False), ("", False)])
+def test_input_queue_option_follows_the_ffmpeg_version(monkeypatch, line: str, expected: bool) -> None:
+    done = subprocess.CompletedProcess([], 0, line, "")
+    monkeypatch.setattr(recorder.subprocess, "run", lambda *a, **k: done)
+    assert recorder.takes_input_queue("ffmpeg") is expected
+
+
 def test_reports_repeated_failure_once(tmp_path: Path) -> None:
     broken = shutil.which("false")
     if not broken:
