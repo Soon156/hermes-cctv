@@ -267,6 +267,18 @@ def cmd_sound(args: argparse.Namespace) -> str:
     return text
 
 
+def cmd_blocked(args: argparse.Namespace) -> str:
+    if args.value:
+        return _apply(args.config, {"alerts.blocked": args.value == "on"})
+    config = load_config(str(args.config))
+    lines = ["Camera-blocked alerts are " + ("on." if config.alerts.blocked else "off."),
+             "They tell you when the camera is covered or moved, also in silent time.",
+             "To change: /cctv blocked on   or   /cctv blocked off"]
+    if (_status(config).read() or {}).get("blocked"):
+        lines.insert(0, "⚠️ The camera is blocked right now.")
+    return "\n".join(lines)
+
+
 def cmd_watermark(args: argparse.Namespace) -> str:
     words = " ".join(args.text)
     r = load_config(str(args.config)).recording
@@ -456,7 +468,7 @@ def cmd_status(args: argparse.Namespace) -> str:
     elif camera == "denied":
         lines.append("Camera: not allowed. Turn it on in System Settings > Privacy & Security > Camera.")
     else:
-        lines.append(f"Camera: {camera}")
+        lines.append(f"Camera: {camera}" + (" (⚠️ blocked)" if now.get("blocked") else ""))
     lines.append(f"Recording: {'yes' if now.get('recording') else 'no'}; sound: {now.get('sound')}")
     return "\n".join(lines)
 
@@ -541,6 +553,8 @@ def build_parser() -> argparse.ArgumentParser:
             "value", nargs="?", choices=tuple(options))
     commands.add_parser("sound").add_argument("value", nargs="?", choices=("on", "off"))
     commands.add_parser("notify").add_argument("value", choices=("on", "off"))
+    commands.add_parser("blocked", help="alert when the camera is covered or moved").add_argument(
+        "value", nargs="?", choices=("on", "off"))
     commands.add_parser("watermark", help="on, off or your own text").add_argument("text", nargs="*")
     for name in ("preset", "schedule", "ai", "live"):
         commands.add_parser(name).add_argument("words", nargs="*")
@@ -552,7 +566,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handler = {"config": cmd_config, "mode": cmd_mode, "faces": cmd_faces, "models": cmd_models,
-               "download": cmd_download, "sound": cmd_sound, "watermark": cmd_watermark,
+               "download": cmd_download, "sound": cmd_sound, "blocked": cmd_blocked,
+               "watermark": cmd_watermark,
                "preset": cmd_preset, "schedule": cmd_schedule, "ai": cmd_ai, "live": cmd_live,
                "status": cmd_status, "snap": cmd_snap, "notify": cmd_notify, **dict.fromkeys(_CHOICES, cmd_choice)}
     try:

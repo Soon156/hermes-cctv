@@ -34,12 +34,13 @@ def test_routing_keeps_name_case(plugin, monkeypatch) -> None:
     monkeypatch.setattr(plugin, "_manage", lambda *a: calls.append(a) or "ok")
     for text in ("silent 2h", "OFF until 07:00", "auto", "forget Mei Ling", "faces", "config",
                  "alert_send photo", "schedule add daily 22:00-07:00 silent", "watermark Front Door",
-                 "live on 1h", "notify-off"):
+                 "live on 1h", "blocked off", "notify-off"):
         plugin._handle_cctv(text)
     assert calls == [("mode", "silent", "2h"), ("mode", "off", "until", "07:00"), ("mode", "auto"),
                      ("faces", "forget", "--", "Mei Ling"), ("faces", "list"), ("config", "show"),
                      ("alert-send", "photo"), ("schedule", "add", "daily", "22:00-07:00", "silent"),
-                     ("watermark", "--", "Front Door"), ("live", "on", "1h"), ("notify", "off")]
+                     ("watermark", "--", "Front Door"), ("live", "on", "1h"), ("blocked", "off"),
+                     ("notify", "off")]
     assert "Unknown" in plugin._handle_cctv("dance")
 
 

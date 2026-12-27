@@ -74,6 +74,7 @@ alerts:
   send: both               # photo | clip | both
   cooldown_seconds: 300    # quiet time after an alert (strangers: at most 60)
   clip_seconds: 15
+  blocked: true            # also when the camera is covered or moved
   send_to: auto            # or a Hermes target such as telegram or discord:#home
   enabled: true
   # Each is always | schedule | never ("schedule" = only while active).

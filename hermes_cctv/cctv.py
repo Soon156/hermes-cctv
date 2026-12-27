@@ -36,6 +36,7 @@ from .persons import PersonDetector
 from .presence import Presence, PresenceWorker
 from .recorder import (SegmentRecorder, audio_input, prune_saved, prune_segments, saved_name)
 from .schedule import Override, Schedule, ScheduleError, current_mode, write_private
+from .view_guard import ViewEvent, ViewGuard
 
 MODE_CHECK_SECONDS = 1.0
 CAMERA_WARMUP_SECONDS = 2.0   # auto-exposure settling looks like motion
@@ -49,6 +50,29 @@ SEGMENT_DELAY = 3.0           # time for footage to reach the disk before cuttin
 
 def _warn(message: str) -> None:
     print(f"Warning: {message}", file=sys.stderr, flush=True)
+
+
+def _length(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return "less than a minute"
+    hours, minutes = divmod(minutes, 60)
+    return " ".join(p for p in (f"{hours} h" if hours else "", f"{minutes} min" if minutes else "") if p)
+
+
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def hashtags(moment: float, *topics: str) -> str:
+    """What it is, the day, and one tag shared by every message about this event.
+
+    Letters and digits only, so that every chat app treats each one as a single tag.
+    """
+    t = time.localtime(moment)
+    day = f"{_MONTHS[t.tm_mon - 1]}{t.tm_mday}"
+    event = f"{day}at{t.tm_hour:02}{t.tm_min:02}{t.tm_sec:02}"
+    words = ["".join(c for c in topic if c.isalnum()) for topic in topics]
+    return " ".join(f"#{w}" for w in (*words, day, event) if w and not w.isdigit())
 
 
 def headline(kind: str, people: list[str], unknown: int) -> str:
@@ -100,6 +124,8 @@ class CCTVDaemon:
         self.presence = self._build_presence()
         self.visits = VisitTracker(float(r.post_motion_padding), float(self.alerts.cooldown_seconds))
         self._restore_quiet_time()
+        self.guard = ViewGuard()
+        self._restore_blocked()
         self._visit_epoch = 0.0     # wall-clock start of the visit
         self._part_epoch = 0.0      # and of the clip being collected
         self._keep_from: dict[str, float] = {}  # footage that waiting jobs still need
@@ -122,6 +148,15 @@ class CCTVDaemon:
             write_private(self.state_dir / "last_alert.json", json.dumps(
                 {**self.visits.quiet_state(time.monotonic()), "saved": time.time()}))
         except OSError:
+            pass
+
+    def _restore_blocked(self) -> None:
+        """After a restart, don't repeat the warning, but do say when it clears."""
+        try:
+            since = float(json.loads((self.state_dir / "blocked.json").read_text(encoding="utf-8"))["since"])
+            self.guard.blocked = True
+            self.guard.blocked_at = time.monotonic() - max(0.0, time.time() - since)
+        except (OSError, ValueError, KeyError, TypeError):
             pass
 
     # ── Construction ────────────────────────────────────
@@ -231,7 +266,8 @@ class CCTVDaemon:
         self._check_sound()
         self._answer_snap()
         self.status.update(mode=mode, camera="off" if mode == "off" else self._camera_state,
-                           recording=bool(self.recorder and self.recorder.running), sound=self._sound)
+                           recording=bool(self.recorder and self.recorder.running), sound=self._sound,
+                           blocked=self.guard.blocked)
 
     _camera_state = "starting"
     _sound = "off"
@@ -303,6 +339,7 @@ class CCTVDaemon:
         now = time.monotonic()
         if now < self._warmup_until:
             return
+        self._check_view(now, frame, shown)
         motion = self.detector.detect(frame)
         if self.visits.visit is None:
             if not motion:
@@ -334,19 +371,68 @@ class CCTVDaemon:
             if self.faces:
                 self.faces.begin()
 
+    def _check_view(self, now: float, frame: np.ndarray, shown: np.ndarray) -> None:
+        if not self.alerts.blocked:
+            if self.guard.blocked:      # switched off meanwhile: forget it quietly
+                self.guard = ViewGuard()
+                (self.state_dir / "blocked.json").unlink(missing_ok=True)
+            return
+        event = self.guard.check(now, frame, shown)
+        if event:
+            self._report_view(event, shown)
+
+    def _report_view(self, event: ViewEvent, shown: np.ndarray) -> None:
+        moment, clock = time.time(), time.strftime("%H:%M:%S")
+        print(f"Camera view: {event.kind}", flush=True)
+        file = self.state_dir / "blocked.json"
+        picture, began = shown, moment
+        if event.kind == "blocked":
+            text, picture = f"⚠️ Camera blocked · {clock}", event.picture
+            if picture is not None:
+                text += "\nThis is the last clear picture before it was covered."
+            text += "\nYou'll get one message when it is clear again."
+        elif event.kind == "clear":
+            text = f"✅ Camera clear again · {clock} · blocked for {_length(event.seconds)}"
+            try:    # the same tag as the warning it answers
+                began = float(json.loads(file.read_text(encoding="utf-8"))["since"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        else:
+            text = (f"⚠️ Camera moved · {clock}\nIt now sees this. If that was you, there is nothing to do.")
+        text += "\n" + hashtags(began, "camera", "moved" if event.kind == "moved" else "blocked")
+        try:
+            if event.kind == "blocked":
+                write_private(file, json.dumps({"since": moment}))
+            elif event.kind == "clear":
+                file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        photo = self.photos / saved_name("view", moment, ".jpg")
+
+        def send() -> None:
+            saved = False
+            if picture is not None:
+                photo.parent.mkdir(parents=True, exist_ok=True)
+                saved = cv2.imwrite(str(photo), picture, [cv2.IMWRITE_JPEG_QUALITY, 88])
+            self._send(text, photo if saved else None, "alert", seen=event.kind,
+                       photo=str(photo) if saved else "")
+        self.jobs.add(send)
+
     # ── Alerts and clips ────────────────────────────────
 
     def _alert(self, kind: str, frame: np.ndarray, presence: Presence) -> None:
         visit, a, r = self.visits.visit, self.alerts, self.config.recording
         self._save_quiet_time()
-        number = uuid.uuid4().hex[:4].upper()
         people = sorted(visit.people)
         moment = time.time()
-        text = f"{headline(kind, people, visit.unknown)} · {time.strftime('%H:%M:%S')} · #{number}"
+        what, clock = headline(kind, people, visit.unknown), time.strftime("%H:%M:%S", time.localtime(moment))
+        tags = hashtags(moment, kind, *people)
+        text = f"{what} · {clock}"
         if presence.description:
             text += f"\n{presence.description}"
-        print(f"Alert #{number}: {kind}", flush=True)
-        details = {"id": number, "seen": kind, "people": people, "description": presence.description}
+        text += f"\n{tags}"
+        print(f"Alert: {kind} {tags}", flush=True)
+        details = {"tags": tags, "seen": kind, "people": people, "description": presence.description}
 
         if a.send in ("photo", "both"):
             best = presence.frame if presence.frame is not None else frame
@@ -364,15 +450,16 @@ class CCTVDaemon:
             start = max(self._visit_epoch, moment - 5) - float(r.pre_motion_buffer)
             end = start + float(a.clip_seconds)
             clip = self.clips / saved_name("alert", moment, ".mp4")
-            self._keep_from[number] = start
+            key = uuid.uuid4().hex
+            self._keep_from[key] = start
 
             def send_clip() -> None:
                 try:
                     made = self.recorder.cut(start, end, clip)
                 finally:
-                    self._keep_from.pop(number, None)
+                    self._keep_from.pop(key, None)
                 if made:
-                    caption = f"🎬 Update #{number}" if a.send == "both" else text
+                    caption = f"🎬 Clip · {what.split(' ', 1)[1]} · {clock}\n{tags}" if a.send == "both" else text
                     self._send(caption, made, "alert", clip=str(made), **details)
                 elif a.send == "clip":
                     self._send(f"{text}\n(The clip could not be saved.)", None, "alert", **details)
@@ -446,6 +533,7 @@ class CCTVDaemon:
             self.status.update(camera=permission)
         camera.open()  # on macOS this is what asks for permission
         self.detector.reset()
+        self.guard.restart()
         self._warmup_until = time.monotonic() + CAMERA_WARMUP_SECONDS
         print("Camera opened. Watching...", flush=True)
         try:

@@ -121,7 +121,8 @@ def test_photo_first_then_clip_with_the_same_number(make, tmp_path: Path) -> Non
     assert len(d.sent) == 1 and Path(d.sent[0][1]).suffix == ".jpg"   # before the clip exists
     _finish(d)
     (photo, _), (clip, media) = d.sent
-    assert photo.startswith("📹 Movement") and "Update #" + photo.split("#")[1] in clip
+    assert photo.startswith("📹 Movement · ") and "\n#motion #" in photo
+    assert clip == "🎬 Clip · " + photo.split(" ", 1)[1]    # same time, same tags
     assert media.suffix == ".mp4"
     saved = [e for e in _events(tmp_path) if e["type"] == "motion_clip"]
     assert len(saved) == 1 and saved[0]["notify"] is False
@@ -348,3 +349,31 @@ def test_notify_script(tmp_path: Path) -> None:
     assert "retry me" in out and "gone.jpg" not in out
     assert "📹 T — old.mp4" in out and "🙂 Mum — T" in out and "⚠️ Unknown person with Mum — T" in out
     assert run() == ""
+
+
+def test_hashtags_are_searchable_words() -> None:
+    moment = time.mktime((2026, 12, 8, 1, 2, 3, 0, 0, -1))
+    assert cctv.hashtags(moment, "known", "Mei Ling", "美玲", "42") == \
+        "#known #MeiLing #美玲 #dec8 #dec8at010203"
+
+
+def test_blocked_camera_message_survives_a_restart(make, tmp_path: Path) -> None:
+    from hermes_cctv.view_guard import ViewEvent
+    d = make("alerts: {on: none}\n")
+    d._report_view(ViewEvent("blocked", FRAME), FRAME)
+    d.jobs.close(3)
+    assert d.sent[0][0].startswith("⚠️ Camera blocked") and d.sent[0][1].is_file()
+    again = make("alerts: {on: none}\n")
+    assert again.guard.blocked
+    again._report_view(ViewEvent("clear", seconds=200), FRAME)
+    again.jobs.close(3)
+    assert "blocked for 3 min" in again.sent[0][0]
+    assert again.sent[0][0].splitlines()[-1] == d.sent[0][0].splitlines()[-1]
+    assert not make().guard.blocked
+
+
+def test_blocked_alerts_can_be_switched_off(make) -> None:
+    d = make("alerts: {blocked: false}\n")
+    d.guard.blocked = True
+    d.process(FRAME)
+    assert not d.guard.blocked and d.sent == []

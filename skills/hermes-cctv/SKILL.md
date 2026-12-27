@@ -211,6 +211,7 @@ commands show the options and the current one. `manage` takes the same words.
 | `/cctv record always` · `motion` · `person` | What to record |
 | `/cctv alert motion` · `person` · `stranger` · `none` | What to alert on |
 | `/cctv alert-send photo` · `clip` · `both` | What an alert contains |
+| `/cctv blocked on` · `off` | Alert when the camera is covered or moved (on by default) |
 | `/cctv sound on` · `off` | Record sound |
 | `/cctv watermark on` · `off` · `<text>` | Date, time and optional words on the picture |
 | `/cctv schedule` · `schedule add weekdays 6pm-11pm silent` · `remove <n>` · `clear` · `default <mode>` | Weekly hours: days, time, then what to do (any order) |
@@ -255,7 +256,7 @@ given (`2h`, `30m`). `live on` again replaces the old link. Never post it in a g
 ## Notification Behavior
 
 - The photo is sent within seconds, then the clip as a second message with the same
-  number (`🎬 Update #7F3A`). Hermes can't edit a sent message.
+  tags. `#person #dec28 #dec28at011131` = kind, day, that one event; tap or search them. Hermes can't edit a sent message.
   - `📹 Movement` · `🚶 Person` · `⚠️ Unknown person`
 - One alert per visit. A visit lasts until `post_motion_padding` (15s) without activity.
 - Then quiet for `alerts.cooldown_seconds` (300). Only a stranger can break this or add

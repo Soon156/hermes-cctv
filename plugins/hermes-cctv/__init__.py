@@ -7,7 +7,7 @@ from pathlib import Path
 _USAGE = (
     "Send /cctv and one of these words. Most explain themselves when sent alone.\n"
     "Look: status | snap | live | config | faces\n"
-    "Choose: preset | detect | record | alert | alert-send | sound | watermark | model | ai\n"
+    "Choose: preset | detect | record | alert | alert-send | blocked | sound | watermark | model | ai\n"
     "When: schedule | active | silent | off | auto (add a time: silent 2h)\n"
     "People: enroll <name> | forget <name>\n"
     "Service: setup | install | start | pause | stop | restart | update | download\n"
@@ -15,7 +15,7 @@ _USAGE = (
 )
 
 # Passed straight to the project's management command.
-_MANAGED = ("preset", "detect", "record", "alert", "alert-send", "sound", "model", "schedule",
+_MANAGED = ("preset", "detect", "record", "alert", "alert-send", "blocked", "sound", "model", "schedule",
             "ai", "live", "download")
 
 
@@ -44,7 +44,7 @@ def register(ctx):
         name="cctv",
         handler=lambda raw_args: _handle_cctv(raw_args, ctx),
         description="CCTV motion detection control",
-        args_hint="status|snap|live|preset|detect|record|alert|alert-send|sound|watermark|model|ai|"
+        args_hint="status|snap|live|preset|detect|record|alert|alert-send|blocked|sound|watermark|model|ai|"
                   "schedule|active|silent|off|auto|setup|enroll|forget|faces|config|"
                   "install|start|pause|stop|restart|update|download|notify-on|notify-off|notify-status",
     )

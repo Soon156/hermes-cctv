@@ -104,6 +104,7 @@ class AlertsConfig:
     send: str = "both"             # photo | clip | both
     cooldown_seconds: int = 300
     clip_seconds: int = 15
+    blocked: bool = True           # the camera was covered or moved
     send_to: str = "auto"          # a Hermes target such as telegram or discord:#home
 
 

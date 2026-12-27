@@ -121,6 +121,7 @@ From Telegram / Discord / any Hermes platform — these mirror the CLI:
 | `/cctv record always` · `motion` · `person` | What to record |
 | `/cctv alert motion` · `person` · `stranger` · `none` | What to alert on |
 | `/cctv alert-send photo` · `clip` · `both` | What an alert contains |
+| `/cctv blocked on` · `off` | Alert when the camera is covered or moved (on by default) |
 | `/cctv sound on` · `off` | Record sound (off by default) |
 | `/cctv watermark on` · `off` · `<text>` | Date, time and optional words on the picture |
 | `/cctv live on [2h]` · `live off` | Private live view on your home network; stays on until `live off`, or add a time such as `2h` or `30m` |
@@ -177,6 +178,7 @@ Any key omitted from `config.yaml` falls back to the default below.
 | `alerts.send` | `both` | `photo`, `clip` or `both` |
 | `alerts.cooldown_seconds` | `300` | Quiet time after an alert (strangers: at most 60) |
 | `alerts.clip_seconds` | `15` | Length of the clip in an alert |
+| `alerts.blocked` | `true` | Alert when the camera is covered or moved |
 | `alerts.send_to` | `auto` | Hermes target, such as `telegram` or `discord:#home` |
 | `alerts.known` | `never` | Only recognised people seen: `always`, `schedule` or `never` |
 | `alerts.unknown` | `always` | Someone not recognised was seen |
@@ -209,7 +211,15 @@ silenced alerts are not sent later.
 
 ### Alerts
 
-You get one alert per visit: a photo within seconds, then the clip with the same number.
+You get one alert per visit: a photo within seconds, then the clip.
+Each message ends with tags you can tap or search: `#person #dec28 #dec28at011131` is the
+kind of event (`#motion`, `#person`, `#known`, `#stranger`, `#camera`), the day, and that one
+event. Recognised people get a tag with their name.
+
+If the camera is covered or turned away, you get "Camera blocked" with the last clear picture,
+or "Camera moved", also in silent time, and one message when it is clear again. If the lens is
+covered while the room is already dark, CCTV can't tell.
+
 After that it stays quiet for 5 minutes, unless an unknown person appears.
 
 ### AI detection

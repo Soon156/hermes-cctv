@@ -161,6 +161,7 @@ SETTINGS: dict[str, Callable[[Any], Any]] = {
     "alerts.unknown": _choice(POLICIES),
     "alerts.no_face": _choice(POLICIES),
     "alerts.enabled": _boolean,
+    "alerts.blocked": _boolean,
     "alerts.on": _choice(ALERT_ON),
     "alerts.send": _choice(ALERT_SEND),
     "alerts.cooldown_seconds": _integer(0, 86400),
