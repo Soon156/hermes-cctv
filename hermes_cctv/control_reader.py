@@ -13,7 +13,7 @@ class ControlReader:
     """
 
     def __init__(self, control_file: str) -> None:
-        self._path = Path(control_file)
+        self._path = Path(control_file).expanduser()
         self._last_state: str | None = None
 
     def _ensure_dir(self) -> None:

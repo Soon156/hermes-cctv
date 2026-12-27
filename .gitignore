@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 clips/
 snapshots/
+models/
+faces/
 .pytest_cache/
 .coverage
 htmlcov/

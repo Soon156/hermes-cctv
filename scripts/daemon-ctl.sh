@@ -21,11 +21,14 @@ case "$ACTION" in
         git pull 2>&1 || { echo "git pull failed"; exit 1; }
         echo ""
         echo "Reinstalling dependencies..."
-        if [ -f "$PROJECT_DIR/venv/bin/pip" ]; then
-            "$PROJECT_DIR/venv/bin/pip" install -q -e "$PROJECT_DIR" 2>&1 || true
+        if [ -x "$PROJECT_DIR/venv/bin/python3" ]; then
+            "$PROJECT_DIR/venv/bin/python3" -m pip install -q -e "$PROJECT_DIR" 2>&1 || true
         fi
         echo ""
         bash "$PROJECT_DIR/hermes-cctv" restart
+        if ! cmp -s "$PROJECT_DIR/plugins/hermes-cctv/__init__.py" "$HOME/.hermes/plugins/hermes-cctv/__init__.py"; then
+            echo "  ⚠ New chat commands: run 'bash setup.sh --hermes-only', then 'hermes gateway restart'"
+        fi
         ;;
     *)
         usage
