@@ -88,3 +88,10 @@ class TestPartialConfig:
 
         config = load_config(str(config_file))
         assert config.camera.device_id == 0
+
+
+def test_example_settings_need_no_download() -> None:
+    from pathlib import Path
+    example = Path(__file__).resolve().parent.parent / "config.example.yaml"
+    config = load_config(str(example))
+    assert (config.detect.mode, config.recording.mode, config.alerts.on) == ("motion",) * 3

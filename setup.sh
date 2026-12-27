@@ -55,9 +55,9 @@ show_current_config() {
     if [ -f "$CONFIG_FILE" ]; then
         printf "  ${BOLD}Current configuration${NC} ${DIM}(%s)${NC}\n" "$CONFIG_FILE"
         printf "  ${DIM}Prompts below are pre-filled with these values — Enter keeps them.${NC}\n\n"
-        while IFS= read -r line; do
+        grep -vE '^[[:space:]]*(#|$)' "$CONFIG_FILE" | sed -E 's/[[:space:]]+#.*$//' | while IFS= read -r line; do
             printf "    ${DIM}%s${NC}\n" "$line"
-        done < "$CONFIG_FILE"
+        done
     else
         info "No existing config.yaml — prompts will use built-in defaults."
     fi
@@ -117,17 +117,12 @@ check_prereqs() {
         fail "Python 3 not found. Install from https://python.org"
     fi
 
-    # Camera
-    CAM_FOUND=false
-    if python3 -c "import cv2; cap=cv2.VideoCapture(0); print(cap.isOpened()); cap.release()" 2>/dev/null | grep -q "True"; then
-        ok "Camera device 0 detected"
-        CAM_FOUND=true
-    elif python3 -c "import cv2; cap=cv2.VideoCapture(1); print(cap.isOpened()); cap.release()" 2>/dev/null | grep -q "True"; then
-        ok "Camera device 1 detected"
-        CAM_FOUND=true
+    # The camera is checked at the end, by the service: macOS gives permission to
+    # the program that asks, so asking from this terminal would not help it.
+    if command -v ffmpeg >/dev/null 2>&1; then
+        ok "ffmpeg found"
     else
-        warn "No camera detected (OpenCV not installed yet or camera unavailable)"
-        warn "You can configure the camera device ID later in config.yaml"
+        warn "ffmpeg not found — nothing can be recorded without it (macOS: brew install ffmpeg)"
     fi
 
     # Hermes
@@ -155,6 +150,8 @@ setup_venv() {
             info "Removed old venv"
         else
             ok "Keeping existing venv"
+            "$PROJECT_DIR/venv/bin/python3" -m pip install -q -e "$PROJECT_DIR" 2>&1 | tail -1
+            ok "Dependencies up to date"
             echo ""
             return
         fi
@@ -165,7 +162,7 @@ setup_venv() {
     ok "venv created"
 
     printf "  Installing dependencies..."
-    "$PROJECT_DIR/venv/bin/pip" install -q -e "$PROJECT_DIR[dev]" 2>&1 | tail -1
+    "$PROJECT_DIR/venv/bin/python3" -m pip install -q -e "$PROJECT_DIR[dev]" 2>&1 | tail -1
     ok "Dependencies installed"
 
     echo ""
@@ -252,13 +249,28 @@ configure_recording() {
     REPLY=$(ask "Pre-motion buffer (seconds before motion) [$DEFAULT_PRE]" "suggested 1–5 — seconds of footage kept before motion starts")
     PRE_BUFFER="${REPLY:-$DEFAULT_PRE}"
 
-    DEFAULT_POST="$(cfg post_motion_padding)"; DEFAULT_POST="${DEFAULT_POST:-3}"
-    REPLY=$(ask "Post-motion padding (seconds after motion stops) [$DEFAULT_POST]" "suggested 2–10 — keeps recording this long after motion ends")
+    DEFAULT_POST="$(cfg post_motion_padding)"; DEFAULT_POST="${DEFAULT_POST:-15}"
+    REPLY=$(ask "Post-motion padding (seconds after motion stops) [$DEFAULT_POST]" "suggested 5–30 — keeps recording this long after motion ends")
     POST_PAD="${REPLY:-$DEFAULT_POST}"
 
-    DEFAULT_MAX="$(cfg max_clip_seconds)"; DEFAULT_MAX="${DEFAULT_MAX:-60}"
+    DEFAULT_MAX="$(cfg max_clip_seconds)"; DEFAULT_MAX="${DEFAULT_MAX:-300}"
     REPLY=$(ask "Max clip duration (seconds) [$DEFAULT_MAX]" "suggested 30–300 — caps a single clip; 0 = unlimited")
     MAX_CLIP="${REPLY:-$DEFAULT_MAX}"
+
+    printf "\n  How should CCTV work? ${DIM}(change any time with /cctv preset)${NC}\n"
+    printf "    ${GREEN}1${NC} — Basic    any movement; no download\n"
+    printf "    ${YELLOW}2${NC} — Balanced people only, records all the time; 36 MB download\n"
+    printf "    ${CYAN}3${NC} — Keep the current choices\n"
+    [ "${FIRST_RUN:-false}" = true ] && PRESET_DEFAULT=1 || PRESET_DEFAULT=3
+    REPLY=$(ask "Choice [$PRESET_DEFAULT]")
+    case "${REPLY:-$PRESET_DEFAULT}" in
+        1) PRESET=basic ;;
+        2) PRESET=balanced ;;
+        *) PRESET="" ;;
+    esac
+    SOUND="$(cfg audio_enabled)"; SOUND="${SOUND:-false}"
+    [ "$SOUND" = true ] && YN="[Y/n]" || YN="[y/N]"
+    if confirm "Record sound too? macOS will ask for microphone permission $YN"; then SOUND=true; else SOUND=false; fi
 
     ok "Recording → $OUTPUT_DIR (buffer=${PRE_BUFFER}s, pad=${POST_PAD}s, max=${MAX_CLIP}s)"
     echo ""
@@ -279,15 +291,25 @@ configure_hermes() {
     # ── 6a: Install skill ──
     printf "  Installing CCTV skill...\n"
     mkdir -p "$SKILL_DIR"
+    # Hermes can improve its own skills, so keep a copy of a changed one.
+    if [ -f "$SKILL_DIR/SKILL.md" ] && ! cmp -s "$PROJECT_DIR/skills/hermes-cctv/SKILL.md" "$SKILL_DIR/SKILL.md"; then
+        SKILL_BACKUP="$CONTROL_DIR/backups/SKILL.$(date +%Y%m%d-%H%M%S).md"
+        mkdir -p "$CONTROL_DIR/backups"
+        cp "$SKILL_DIR/SKILL.md" "$SKILL_BACKUP"
+        info "Previous skill backed up → $SKILL_BACKUP"
+    fi
     cp "$PROJECT_DIR/skills/hermes-cctv/SKILL.md" "$SKILL_DIR/SKILL.md"
+    mkdir -p "$SKILL_DIR/references"
+    cp "$PROJECT_DIR"/skills/hermes-cctv/references/*.md "$SKILL_DIR/references/"
     ok "Skill installed → $SKILL_DIR/SKILL.md"
-    info "Commands available: /cctv on | off | status"
+    info "Commands available: /cctv status | config | setup | faces | silent | active"
 
     # ── 6b: Install gateway plugin (registers /cctv slash commands) ──
     printf "  Installing gateway plugin...\n"
     PLUGIN_DIR="$HOME/.hermes/plugins/hermes-cctv"
     mkdir -p "$PLUGIN_DIR"
     cp "$PROJECT_DIR/plugins/hermes-cctv/__init__.py" "$PLUGIN_DIR/__init__.py"
+    cp "$PROJECT_DIR/plugins/hermes-cctv/plugin.yaml" "$PLUGIN_DIR/plugin.yaml"
     ok "Plugin installed → $PLUGIN_DIR/__init__.py"
     info "Gateway restart required: hermes gateway restart"
 
@@ -300,7 +322,8 @@ configure_hermes() {
 
     # ── 6d: Create control directory ──
     mkdir -p "$CONTROL_DIR"
-    echo "on" > "$CONTROL_DIR/control"
+    [ -f "$CONTROL_DIR/control" ] || echo "on" > "$CONTROL_DIR/control"
+    echo "$PROJECT_DIR" > "$CONTROL_DIR/project_path"
     ok "Control directory → $CONTROL_DIR/"
 
     # ── 6e: Cron job ──
@@ -308,7 +331,9 @@ configure_hermes() {
     REPLY=$(ask "  Check interval in minutes [1]" "suggested 1–5 — how often Hermes checks for new motion clips to alert on")
     INTERVAL="${REPLY:-1}"
 
-    if hermes cron create "every ${INTERVAL}m" \
+    if hermes cron list 2>/dev/null | grep -q "CCTV Motion Alerts"; then
+        ok "Cron job already exists — keeping it"
+    elif hermes cron create "every ${INTERVAL}m" \
         --name "CCTV Motion Alerts" \
         --script "cctv-notify.py" \
         --no_agent true \
@@ -374,36 +399,45 @@ configure_autostart() {
 }
 
 # ── Write config ────────────────────────────────────────
+# Changes only the answers given above; schedule, faces, alerts, comments and
+# anything edited by hand are kept.
 write_config() {
-    cat > "$CONFIG_FILE" <<YAML
-camera:
-  device_id: ${DEVICE_ID:-0}
-  width: ${WIDTH:-640}
-  height: ${HEIGHT:-480}
-  fps: ${FPS:-15}
+    "$PROJECT_DIR/venv/bin/python3" -m hermes_cctv.manage --config "$CONFIG_FILE" config set \
+        "camera.device_id=$DEVICE_ID" \
+        "camera.width=$WIDTH" \
+        "camera.height=$HEIGHT" \
+        "camera.fps=$FPS" \
+        "motion.threshold=$THRESHOLD" \
+        "motion.min_area=$MIN_AREA" \
+        "recording.output_dir=$OUTPUT_DIR" \
+        "recording.pre_motion_buffer=$PRE_BUFFER" \
+        "recording.post_motion_padding=$POST_PAD" \
+        "recording.max_clip_seconds=$MAX_CLIP" \
+        "recording.audio_enabled=$SOUND" \
+        || fail "Config not saved — fix the value above and run setup again"
+    ok "Config saved → $CONFIG_FILE"
+}
 
-motion:
-  enabled: true
-  threshold: ${THRESHOLD:-30}
-  min_area: ${MIN_AREA:-2500}
-  blur_kernel: 21
-  dilate_iterations: 2
-  confirm_frames: 3
+# ── Optional models ─────────────────────────────────────
+manage() { "$PROJECT_DIR/venv/bin/python3" -m hermes_cctv.manage --config "$CONFIG_FILE" "$@"; }
 
-recording:
-  output_dir: ${OUTPUT_DIR:-~/hermes-cctv/clips}
-  snapshot_dir: ${SNAPSHOT_DIR:-~/hermes-cctv/snapshots}
-  pre_motion_buffer: ${PRE_BUFFER:-2}
-  post_motion_padding: ${POST_PAD:-3}
-  codec: mp4v
-  max_clip_seconds: ${MAX_CLIP:-300}
-  max_storage_mb: ${MAX_STORAGE:-500}
+# offer_model NAME SIZE QUESTION — succeeds when the model is installed.
+offer_model() {
+    manage models | grep -q "^$1: installed" && return 0
+    confirm "$3 ($2, from OpenCV on GitHub) $4" || return 1
+    manage download "$1" || { warn "Download failed. Retry later: /cctv download $1"; return 1; }
+}
 
-hermes:
-  control_file: ~/.hermes/cctv/control
-  events_file: ~/.hermes/cctv/events.jsonl
-YAML
-    ok "Config written → $CONFIG_FILE"
+install_models() {
+    printf "${BOLD}Optional downloads${NC} ${DIM}(everything runs on this computer)${NC}\n"
+    if [ "$PRESET" = balanced ] && ! offer_model yolox "36 MB" "Download the person detection model?" "[Y/n]"; then
+        info "Using the Basic choice instead."
+        PRESET=basic
+    fi
+    [ -z "$PRESET" ] || manage preset "$PRESET" || warn "Preset not applied"
+    offer_model faces "39 MB" "Download face recognition, to tell family from strangers?" "[y/N]" \
+        || info "Skipped — everything else works without it. Later: /cctv download faces"
+    echo ""
 }
 
 # ── Summary ──────────────────────────────────────────────
@@ -413,15 +447,23 @@ print_summary() {
     printf "${GREEN}${BOLD}║         Setup Complete!                 ║${NC}\n"
     printf "${GREEN}${BOLD}╚══════════════════════════════════════════╝${NC}\n"
     echo ""
-    printf "  ${BOLD}Start the daemon:${NC}\n"
-    printf "    cd $PROJECT_DIR\n"
-    printf "    source venv/bin/activate\n"
-    printf "    python3 -m hermes_cctv.cctv\n"
+    printf "  ${BOLD}CCTV now:${NC}\n"
+    if service_installed; then  # it needs a few seconds to start
+        for _ in 1 2 3 4 5 6 7 8; do manage status | grep -q "^Camera: [^s]" && break; sleep 1; done
+    fi
+    manage status | sed 's/^/    /'
+    if ! service_installed; then
+        printf "    Start it with: cd $PROJECT_DIR && ./hermes-cctv install\n"
+    fi
+    if [ "${HERMES_FOUND:-false}" = true ]; then
+        printf "    Restart Hermes once so it learns the commands: hermes gateway restart\n"
+    fi
     echo ""
     printf "  ${BOLD}Gateway commands${NC} (from Telegram/Discord):\n"
-    printf "    /cctv status  — check if monitoring\n"
-    printf "    /cctv off     — pause motion detection\n"
-    printf "    /cctv on      — resume monitoring\n"
+    printf "    /cctv status     — check if monitoring\n"
+    printf "    /cctv setup      — set silent hours and recognised people by chat\n"
+    printf "    /cctv preset     — choose what to detect, record and alert on\n"
+    printf "    /cctv silent 2h  — keep recording, mute alerts\n"
     echo ""
     printf "  ${BOLD}Config:${NC}  $CONFIG_FILE\n"
     printf "  ${BOLD}Clips:${NC}   ${OUTPUT_DIR:-~/hermes-cctv/clips}\n"
@@ -440,10 +482,15 @@ hermes_only() {
 
 # ── Main ────────────────────────────────────────────────
 main() {
+    cd "$PROJECT_DIR"
     if [ "${1:-}" = "--hermes-only" ]; then
         hermes_only
     fi
 
+    if [ ! -f "$CONFIG_FILE" ]; then
+        FIRST_RUN=true
+        cp "$PROJECT_DIR/config.example.yaml" "$CONFIG_FILE"
+    fi
     banner
     show_current_config
     check_prereqs
@@ -451,8 +498,9 @@ main() {
     configure_camera
     configure_motion
     configure_recording
-    configure_hermes
     write_config
+    install_models
+    configure_hermes
     configure_autostart
     print_summary
 }

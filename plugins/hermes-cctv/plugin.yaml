@@ -1,0 +1,5 @@
+name: hermes-cctv
+version: 0.2.0
+description: CCTV control — status, snapshots, silent hours, recognised people, chat setup
+author: Hermes CCTV contributors
+kind: standalone

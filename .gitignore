@@ -3,9 +3,13 @@ __pycache__/
 *.pyc
 clips/
 snapshots/
+models/
+faces/
 .pytest_cache/
 .coverage
 htmlcov/
 dist/
 *.egg-info/
 .DS_Store
+config.yaml
+*.log

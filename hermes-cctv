@@ -11,12 +11,14 @@ set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
+[ -t 1 ] || { RED=''; GREEN=''; YELLOW=''; CYAN=''; BOLD=''; NC=''; }  # plain text for chat
 ok()   { printf "  ${GREEN}✓${NC} %s\n" "$1"; }
 warn() { printf "  ${YELLOW}⚠${NC} %s\n" "$1"; }
 err()  { printf "  ${RED}✗${NC} %s\n" "$1"; exit 1; }
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OS="$(uname -s)"
+DAEMON='m hermes_cctv\.cctv$'   # its exact command, not an editor with cctv.py open
 
 resolve_python() {
     if [ -f "$PROJECT_DIR/venv/bin/python3" ]; then
@@ -67,6 +69,8 @@ install_macos() {
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <key>ExitTimeOut</key>
+    <integer>25</integer>
     <key>StandardOutPath</key>
     <string>$HOME/Library/Logs/hermes-cctv.log</string>
     <key>StandardErrorPath</key>
@@ -76,13 +80,37 @@ install_macos() {
 EOF
     launchctl load "$PLIST_MACOS" 2>/dev/null || true
     ok "Installed — starts on login, restarts if crashed"
+    [ -t 0 ] && wait_for_camera || true
+}
+
+# The service itself asks for permission, because macOS would not carry a
+# terminal's permission over to it. Wait here so setup can confirm the answer.
+wait_for_camera() {
+    printf "  Waiting for the camera. If macOS asks for permission, click Allow.\n"
+    for _ in $(seq 1 60); do
+        STATE="$("$(resolve_python)" -m hermes_cctv.manage --config "$PROJECT_DIR/config.yaml" status 2>/dev/null || true)"
+        case "$STATE" in
+            *"Camera: on"*) ok "Camera is working"; return 0 ;;
+            *"Camera: not allowed"*)
+                warn "Camera not allowed: System Settings > Privacy & Security > Camera"; return 1 ;;
+        esac
+        sleep 2
+    done
+    warn "No picture yet — check with: ./hermes-cctv status"
+    return 1
+}
+
+# It finishes the clip in progress first; until then it still counts as running.
+wait_until_gone() {
+    for _ in $(seq 1 50); do pgrep -f "$DAEMON" > /dev/null 2>&1 || return 0; sleep 0.5; done
 }
 
 # stop = kill the daemon AND remove auto-start (won't resume on boot).
 stop_macos() {
     launchctl unload "$PLIST_MACOS" 2>/dev/null || true
     rm -f "$PLIST_MACOS"
-    pkill -f "hermes_cctv.cctv" 2>/dev/null || true  # also catch a manual run
+    pkill -f "$DAEMON" 2>/dev/null || true  # also catch a manual run
+    wait_until_gone
     ok "Stopped — daemon killed and auto-start removed (won't resume on boot)"
 }
 
@@ -92,8 +120,8 @@ pause_macos() {
     if [ -f "$PLIST_MACOS" ]; then
         launchctl unload "$PLIST_MACOS" 2>/dev/null || true
         ok "Paused — daemon stopped; will resume on next login"
-    elif pgrep -f "hermes_cctv.cctv" > /dev/null 2>&1; then
-        pkill -f "hermes_cctv.cctv" 2>/dev/null || true
+    elif pgrep -f "$DAEMON" > /dev/null 2>&1; then
+        pkill -f "$DAEMON" 2>/dev/null || true
         ok "Stopped (was running this boot only — nothing registered to resume)"
     else
         warn "Not running"
@@ -111,23 +139,28 @@ start_macos() {
         return
     fi
     # Not registered — run for this boot only (won't auto-start after reboot).
-    if pgrep -f "hermes_cctv.cctv" > /dev/null 2>&1; then
+    if pgrep -f "$DAEMON" > /dev/null 2>&1; then
         warn "Already running"; return
     fi
     PYTHON="$(resolve_python)"
-    ( cd "$PROJECT_DIR" && nohup "$PYTHON" -m hermes_cctv.cctv \
-        > "$HOME/Library/Logs/hermes-cctv.log" 2>&1 & )
+    # Detach fully, or a caller capturing our output waits for the daemon.
+    ( cd "$PROJECT_DIR" && exec nohup "$PYTHON" -m hermes_cctv.cctv \
+        > "$HOME/Library/Logs/hermes-cctv.log" 2>&1 < /dev/null ) > /dev/null 2>&1 &
     ok "Started (this boot only — run 'hermes-cctv install' for auto-start)"
 }
 
 restart_macos() {
     if [ -f "$PLIST_MACOS" ]; then
         launchctl unload "$PLIST_MACOS" 2>/dev/null || true
-        sleep 1
+        wait_until_gone
         launchctl load "$PLIST_MACOS" 2>/dev/null || true
         ok "Restarted"
+    elif pgrep -f "$DAEMON" > /dev/null 2>&1; then
+        pkill -f "$DAEMON" 2>/dev/null || true
+        wait_until_gone
+        start_macos
     else
-        warn "Not installed — run: hermes-cctv install"
+        warn "Not running, so nothing to restart. Start it with: install (every login) or start (just now)"
     fi
 }
 
@@ -136,7 +169,7 @@ status_macos() {
         ok "Running"
     elif [ -f "$PLIST_MACOS" ]; then
         warn "Installed but not running — run: hermes-cctv start"
-    elif pgrep -f "hermes_cctv.cctv" > /dev/null 2>&1; then
+    elif pgrep -f "$DAEMON" > /dev/null 2>&1; then
         ok "Running (this boot only — not registered for auto-start)"
     else
         warn "Not installed — run: hermes-cctv install"
@@ -160,7 +193,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=$PROJECT_DIR
-ExecStart=$PYTHON -m hermes_cctv.cctv
+ExecStart="$PYTHON" -m hermes_cctv.cctv
 Restart=always
 RestartSec=10
 
@@ -181,7 +214,7 @@ stop_linux() {
     systemctl --user disable "$SVC_LINUX" 2>/dev/null || true
     rm -f "$SERVICE_FILE"
     systemctl --user daemon-reload 2>/dev/null || true
-    pkill -f "hermes_cctv.cctv" 2>/dev/null || true
+    pkill -f "$DAEMON" 2>/dev/null || true
     ok "Stopped — daemon killed and auto-start removed (won't resume on boot)"
 }
 
@@ -192,7 +225,7 @@ pause_linux() {
         systemctl --user stop "$SVC_LINUX" \
             && ok "Paused — stopped; will resume on next login (still enabled)"
     else
-        pkill -f "hermes_cctv.cctv" 2>/dev/null \
+        pkill -f "$DAEMON" 2>/dev/null \
             && ok "Paused (manual process stopped)" || warn "Not running"
     fi
 }
@@ -203,12 +236,13 @@ start_linux() {
         return
     fi
     # Not registered — run for this boot only (won't auto-start after reboot).
-    if pgrep -f "hermes_cctv.cctv" > /dev/null 2>&1; then
+    if pgrep -f "$DAEMON" > /dev/null 2>&1; then
         warn "Already running"; return
     fi
     PYTHON="$(resolve_python)"
-    ( cd "$PROJECT_DIR" && nohup "$PYTHON" -m hermes_cctv.cctv \
-        > "$PROJECT_DIR/cctv.log" 2>&1 & )
+    # Detach fully, or a caller capturing our output waits for the daemon.
+    ( cd "$PROJECT_DIR" && exec nohup "$PYTHON" -m hermes_cctv.cctv \
+        > "$PROJECT_DIR/cctv.log" 2>&1 < /dev/null ) > /dev/null 2>&1 &
     ok "Started (this boot only — run 'hermes-cctv install' for auto-start)"
 }
 
@@ -216,8 +250,8 @@ restart_linux() {
     if [ -f "$SERVICE_FILE" ]; then
         systemctl --user restart "$SVC_LINUX" && ok "Restarted"
     else
-        pkill -f "hermes_cctv.cctv" 2>/dev/null || true
-        sleep 1
+        pkill -f "$DAEMON" 2>/dev/null || true
+        wait_until_gone
         start_linux
     fi
 }
@@ -231,7 +265,7 @@ status_linux() {
         warn "Installed but not enabled"
     else
         # Check for manual process
-        if pgrep -f "hermes_cctv.cctv" > /dev/null 2>&1; then
+        if pgrep -f "$DAEMON" > /dev/null 2>&1; then
             ok "Running (manual process)"
         else
             warn "Not installed — run: hermes-cctv install"
@@ -271,7 +305,7 @@ EOF
 
 # stop = kill the daemon AND remove the Startup launcher (won't resume on login).
 stop_windows() {
-    pkill -f "hermes_cctv.cctv" 2>/dev/null || true
+    pkill -f "$DAEMON" 2>/dev/null || true
     STARTUP_DIR="$(resolve_startup_dir)"
     rm -f "$STARTUP_DIR/hermes-cctv.vbs"
     ok "Stopped — daemon killed and auto-start removed (won't resume on login)"
@@ -279,8 +313,8 @@ stop_windows() {
 
 # pause = kill the daemon now but keep the Startup launcher → resumes on next login.
 pause_windows() {
-    if pgrep -f "hermes_cctv.cctv" > /dev/null 2>&1; then
-        pkill -f "hermes_cctv.cctv" 2>/dev/null || true
+    if pgrep -f "$DAEMON" > /dev/null 2>&1; then
+        pkill -f "$DAEMON" 2>/dev/null || true
         ok "Paused — daemon stopped; will resume on next login"
     else
         warn "Not running"
@@ -288,7 +322,7 @@ pause_windows() {
 }
 
 start_windows() {
-    if pgrep -f "hermes_cctv.cctv" > /dev/null 2>&1; then
+    if pgrep -f "$DAEMON" > /dev/null 2>&1; then
         warn "Already running"; return
     fi
     PYTHON="$(resolve_python)"
@@ -301,13 +335,13 @@ start_windows() {
 }
 
 restart_windows() {
-    pkill -f "hermes_cctv.cctv" 2>/dev/null || true
+    pkill -f "$DAEMON" 2>/dev/null || true
     sleep 1
     start_windows
 }
 
 status_windows() {
-    if pgrep -f "hermes_cctv.cctv" > /dev/null 2>&1; then
+    if pgrep -f "$DAEMON" > /dev/null 2>&1; then
         ok "Running"
     else
         STARTUP_DIR="$(resolve_startup_dir)"

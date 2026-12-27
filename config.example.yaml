@@ -1,0 +1,84 @@
+# Starting settings. setup.sh copies this file to config.yaml, which is yours: git ignores it.
+camera:
+  device_id: 0
+  width: 1280
+  height: 720
+  fps: 30
+
+motion:
+  enabled: true
+  threshold: 30          # Pixel difference threshold (0-255, lower = more sensitive)
+  min_area: 2500         # Minimum contour area in pixels to count as motion
+  blur_kernel: 21        # Gaussian blur kernel size (odd number)
+  dilate_iterations: 2   # Dilate the diff mask to merge fragmented blobs (0 = off)
+  confirm_frames: 3      # Consecutive frames of motion required before triggering
+
+recording:
+  # Paths: use ~/ for home dir or absolute paths. ./clips and $HOME/clips are NOT supported.
+  # output_dir: ~/hermes-cctv/clips          # saved clips
+  # snapshot_dir: ~/hermes-cctv/snapshots    # alert photos
+  # history_dir: ~/hermes-cctv/history       # continuous footage
+  mode: motion             # always | motion | person
+  history_gb: 20           # continuous footage; the oldest is overwritten
+  keep_days: 30            # saved clips and photos
+  max_storage_mb: 2000     # saved clips and photos, oldest deleted first
+  min_free_gb: 5           # history shrinks before the disk gets this full
+  bitrate_kbps: 1000       # about 11 GB a day
+  pre_motion_buffer: 2
+  post_motion_padding: 15  # quiet seconds before a visit is over
+  max_clip_seconds: 300    # longer visits are saved as several clips
+  audio_enabled: false     # needs microphone permission
+  audio_device: ":1"       # AVFoundation audio device
+  watermark: false         # date and time on the picture
+  watermark_text: ""       # optional words before the time
+
+# motion = any movement   person = model on this computer   ai = your AI server
+detect:
+  mode: motion
+  person_model: yolox      # yolox (36 MB) | nanodet (4 MB, lighter)
+  confidence: 0.4
+
+# Any OpenAI-compatible server that accepts pictures; used only when detect.mode is ai.
+# The key is never kept here: venv/bin/python3 -m hermes_cctv.manage ai key
+ai:
+  base_url: ""             # e.g. http://localhost:11434/v1
+  model: ""
+  interval_seconds: 5
+  max_per_hour: 120
+
+live:
+  port: 8787
+
+hermes:
+  # control_file: ~/.hermes/cctv/control
+  # events_file: ~/.hermes/cctv/events.jsonl
+
+# When to alert. The daemon picks up any change to this file by itself.
+#   active = record + alert   silent = record, muted   off = camera released
+schedule:
+  default: active
+  rules: []
+  # First matching rule wins. Overnight ranges belong to the day they start.
+  # rules:
+  #   - { days: weekdays, from: "18:00", to: "23:00", mode: silent }
+  #   - { days: [sat, sun], from: "22:00", to: "07:00", mode: silent }
+
+# Recognition runs on this computer and does nothing until someone is enrolled.
+faces:
+  enabled: true
+  match_threshold: 0.4   # 0.2-0.9, higher = stricter
+  sample_fps: 2          # frames checked per second while recording
+  min_face_size: 60      # pixels; smaller faces are ignored
+
+alerts:
+  on: motion               # motion | person | stranger | none
+  send: both               # photo | clip | both
+  cooldown_seconds: 300    # quiet time after an alert (strangers: at most 60)
+  clip_seconds: 15
+  blocked: true            # also when the camera is covered or moved
+  send_to: auto            # or a Hermes target such as telegram or discord:#home
+  enabled: true
+  # Each is always | schedule | never ("schedule" = only while active).
+  known: never             # only people you enrolled were seen
+  unknown: always          # a face nobody enrolled, even in silent time
+  no_face: schedule        # nobody recognised either way

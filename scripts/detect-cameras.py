@@ -27,7 +27,29 @@ def probe(device_id: int) -> Optional[Tuple[int, int]]:
         cap.release()
 
 
+def mac_names() -> list[str]:
+    """Camera names without opening them, so nothing asks for permission."""
+    import re
+    import shutil
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    try:
+        text = subprocess.run([ffmpeg, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+                              capture_output=True, text=True, timeout=10).stderr
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    video = text.split("audio devices")[0]
+    return [n for n in re.findall(r"\] \[\d+\] (.+)", video) if not n.startswith("Capture screen")]
+
+
 def main() -> None:
+    if sys.platform == "darwin" and (names := mac_names()):
+        for number, name in enumerate(names):
+            print(f"    Device {number}: {name}")
+        print("    macOS can number them differently; check the first picture with /cctv snap.")
+        return
+
     found: list[Tuple[int, int, int]] = []
 
     for i in range(4):
